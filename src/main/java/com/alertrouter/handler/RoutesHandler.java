@@ -70,18 +70,15 @@ public class RoutesHandler {
     }
 
     private static String validateActiveHours(RoutingConfig.ActiveHours activeHours) {
-        if (activeHours.start() != null) {
-            try { LocalTime.parse(activeHours.start(), HH_MM); }
-            catch (DateTimeParseException e) { return "active_hours.start must be in HH:mm format"; }
-        }
-        if (activeHours.end() != null) {
-            try { LocalTime.parse(activeHours.end(), HH_MM); }
-            catch (DateTimeParseException e) { return "active_hours.end must be in HH:mm format"; }
-        }
-        if (activeHours.timezone() != null) {
-            try { ZoneId.of(activeHours.timezone()); }
-            catch (DateTimeException e) { return "active_hours.timezone is not a valid IANA timezone"; }
-        }
+        if (activeHours.timezone() == null) return "active_hours.timezone is required";
+        if (activeHours.start()    == null) return "active_hours.start is required";
+        if (activeHours.end()      == null) return "active_hours.end is required";
+        try { ZoneId.of(activeHours.timezone()); }
+        catch (DateTimeException e) { return "active_hours.timezone is not a valid IANA timezone"; }
+        try { LocalTime.parse(activeHours.start(), HH_MM); }
+        catch (DateTimeParseException e) { return "active_hours.start must be in HH:mm format"; }
+        try { LocalTime.parse(activeHours.end(), HH_MM); }
+        catch (DateTimeParseException e) { return "active_hours.end must be in HH:mm format"; }
         return null;
     }
 

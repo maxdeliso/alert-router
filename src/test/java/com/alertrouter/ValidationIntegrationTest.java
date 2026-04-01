@@ -208,6 +208,43 @@ class ValidationIntegrationTest {
         assertEquals(201, response.statusCode());
     }
 
+    @Test
+    void route_activeHoursMissingTimezone_returns400() throws Exception {
+        var response = postRoute("""
+                {"id":"r1","conditions":{},"target":{"type":"slack","channel":"#ops"},"priority":1,
+                 "active_hours":{"start":"09:00","end":"17:00"}}
+                """);
+        assertError(response, 400, "active_hours.timezone is required");
+    }
+
+    @Test
+    void route_activeHoursMissingStart_returns400() throws Exception {
+        var response = postRoute("""
+                {"id":"r1","conditions":{},"target":{"type":"slack","channel":"#ops"},"priority":1,
+                 "active_hours":{"timezone":"UTC","end":"17:00"}}
+                """);
+        assertError(response, 400, "active_hours.start is required");
+    }
+
+    @Test
+    void route_activeHoursMissingEnd_returns400() throws Exception {
+        var response = postRoute("""
+                {"id":"r1","conditions":{},"target":{"type":"slack","channel":"#ops"},"priority":1,
+                 "active_hours":{"timezone":"UTC","start":"09:00"}}
+                """);
+        assertError(response, 400, "active_hours.end is required");
+    }
+
+    @Test
+    void route_activeHoursTimezoneOnly_returns400() throws Exception {
+        // Previously accepted and silently acted as always-active — now rejected
+        var response = postRoute("""
+                {"id":"r1","conditions":{},"target":{"type":"slack","channel":"#ops"},"priority":1,
+                 "active_hours":{"timezone":"UTC"}}
+                """);
+        assertError(response, 400, "active_hours.start is required");
+    }
+
     // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------

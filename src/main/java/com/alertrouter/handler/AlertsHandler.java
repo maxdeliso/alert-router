@@ -29,18 +29,18 @@ public class AlertsHandler {
         String validationError = validate(alert);
         if (validationError != null) { ctx.status(400).json(error(validationError)); return; }
 
-        // CAS loop: evaluate, record alert, update stats, and advance suppression window atomically
+        // Parse once — idempotent, no need to recompute on each CAS retry
+        Instant alertInstant = OffsetDateTime.parse(alert.timestamp()).toInstant();
+
+        // CAS loop: steps 1-6 of the alert publication spec are one atomic transition.
+        // If another thread races and wins the CAS first, we re-read and retry against
+        // the updated snapshot (which may include a new suppression window from that thread).
         AppState current, next;
         RoutingResult result;
         do {
-            current = stateStore.get();
-            result = engine.evaluate(alert, current);
-            next = current.withAlert(alert, result);
-            if (!result.suppressed() && result.routedTo() != null) {
-                Instant alertInstant = OffsetDateTime.parse(alert.timestamp()).toInstant();
-                next = next.withSuppressionWindow(
-                        result.routedTo().routeId(), alert.service(), alertInstant);
-            }
+            current = stateStore.get();                               // 1. read consistent snapshot
+            result  = engine.evaluate(alert, current);               // 2-5. match, pick winner, check suppression
+            next    = current.publishAlert(alert, result, alertInstant); // 6. build full next state
         } while (!stateStore.compareAndSet(current, next));
 
         ctx.status(200).json(result);

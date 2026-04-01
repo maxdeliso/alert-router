@@ -36,14 +36,38 @@ public record AppState(
         return new AppState(Map.copyOf(next), alerts, suppressionWindows, stats);
     }
 
-    /** Records the alert result and updates stats atomically in the same write. */
+    /**
+     * Produces the next state for a single alert publication:
+     * <ol>
+     *   <li>stores the alert + result</li>
+     *   <li>updates stats</li>
+     *   <li>advances the suppression window (only when routed and not suppressed)</li>
+     * </ol>
+     * All four components are assembled into one new AppState so the CAS swap
+     * in StateStore publishes them as a single atomic transition.
+     */
+    public AppState publishAlert(Alert alert, RoutingResult result, Instant alertInstant) {
+        var nextAlerts = new HashMap<>(alerts);
+        nextAlerts.put(alert.id(), new AlertEntry(alert, result));
+
+        Map<String, Instant> nextWindows = suppressionWindows;
+        if (!result.suppressed() && result.routedTo() != null) {
+            var w = new HashMap<>(suppressionWindows);
+            w.put(suppressionKey(result.routedTo().routeId(), alert.service()), alertInstant);
+            nextWindows = Map.copyOf(w);
+        }
+
+        return new AppState(routes, Map.copyOf(nextAlerts), nextWindows, stats.record(alert, result));
+    }
+
+    /** Low-level helper: stores a result without touching stats or suppression windows. */
     public AppState withAlert(Alert alert, RoutingResult result) {
         var next = new HashMap<>(alerts);
         next.put(alert.id(), new AlertEntry(alert, result));
-        return new AppState(routes, Map.copyOf(next), suppressionWindows, stats.record(alert, result));
+        return new AppState(routes, Map.copyOf(next), suppressionWindows, stats);
     }
 
-    /** Records a new suppression reference timestamp for the given route+service pair. */
+    /** Low-level helper: advances one suppression window without touching other fields. */
     public AppState withSuppressionWindow(String routeId, String service, Instant timestamp) {
         var next = new HashMap<>(suppressionWindows);
         next.put(suppressionKey(routeId, service), timestamp);

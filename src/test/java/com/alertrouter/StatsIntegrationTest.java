@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.javalin.Javalin;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 
@@ -24,20 +25,43 @@ class StatsIntegrationTest {
     private String baseUrl;
 
     @BeforeAll
-    void startServer() throws Exception {
+    void startServer() {
         app = Main.createApp().start(0);
         baseUrl = "http://localhost:" + app.port();
         http = HttpClient.newHttpClient();
         mapper = new ObjectMapper();
-
-        postAlert("alert-s1", "critical", "payment-api");
-        postAlert("alert-s2", "critical", "payment-api");
-        postAlert("alert-s3", "warning",  "auth-service");
     }
 
     @AfterAll
     void stopServer() {
         app.stop();
+    }
+
+    /**
+     * Each test starts with a clean state:
+     *   - route r-stats matching severity=critical (priority 10, no suppression window)
+     *   - alert-s1: critical, payment-api → routed
+     *   - alert-s2: critical, payment-api → routed (no suppression window set)
+     *   - alert-s3: warning,  auth-service → unrouted
+     */
+    @BeforeEach
+    void resetAndPopulate() throws Exception {
+        http.send(HttpRequest.newBuilder()
+                .uri(URI.create(baseUrl + "/reset"))
+                .POST(HttpRequest.BodyPublishers.noBody())
+                .build(), HttpResponse.BodyHandlers.ofString());
+
+        http.send(HttpRequest.newBuilder()
+                .uri(URI.create(baseUrl + "/routes"))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString("""
+                        {"id":"r-stats","conditions":{"severity":["critical"]},"target":{"type":"slack","channel":"#ops"},"priority":10}
+                        """))
+                .build(), HttpResponse.BodyHandlers.ofString());
+
+        postAlert("alert-s1", "critical", "payment-api");
+        postAlert("alert-s2", "critical", "payment-api");
+        postAlert("alert-s3", "warning",  "auth-service");
     }
 
     @Test
@@ -55,16 +79,15 @@ class StatsIntegrationTest {
 
     @Test
     void stats_totalAlertsProcessed_reflectsSubmittedAlerts() throws Exception {
-        JsonNode stats = getStats();
-        assertEquals(3, stats.get("total_alerts_processed").asLong());
+        assertEquals(3, getStats().get("total_alerts_processed").asLong());
     }
 
     @Test
-    void stats_allUnrouted_withStub() throws Exception {
+    void stats_routedAndUnrouted_countsCorrect() throws Exception {
         JsonNode stats = getStats();
-        assertEquals(0, stats.get("total_routed").asLong());
-        assertEquals(0, stats.get("total_suppressed").asLong());
-        assertEquals(3, stats.get("total_unrouted").asLong());
+        assertEquals(2, stats.get("total_routed").asLong(),    "two critical alerts should be routed");
+        assertEquals(0, stats.get("total_suppressed").asLong(), "no suppression window → none suppressed");
+        assertEquals(1, stats.get("total_unrouted").asLong(),  "one warning alert matches no route");
     }
 
     @Test
@@ -82,9 +105,12 @@ class StatsIntegrationTest {
     }
 
     @Test
-    void stats_byRoute_emptyWithStub() throws Exception {
-        JsonNode byRoute = getStats().get("by_route");
-        assertTrue(byRoute.isEmpty(), "by_route should be empty while routing is stubbed");
+    void stats_byRoute_reflectsMatchedRoute() throws Exception {
+        JsonNode routeStats = getStats().get("by_route").get("r-stats");
+        assertNotNull(routeStats, "r-stats should appear in by_route");
+        assertEquals(2, routeStats.get("total_matched").asLong());
+        assertEquals(2, routeStats.get("total_routed").asLong());
+        assertEquals(0, routeStats.get("total_suppressed").asLong());
     }
 
     @Test

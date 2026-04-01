@@ -139,6 +139,46 @@ class ActiveHoursTimezoneIntegrationTest {
     }
 
     // -------------------------------------------------------------------------
+    // Overnight window (America/New_York 22:00–06:00, tested in winter = EST, UTC-5)
+    //   22:00 NY = 03:00 UTC next day
+    //   06:00 NY = 11:00 UTC
+    // -------------------------------------------------------------------------
+
+    @Test
+    void activeHours_overnight_alertInWindow_isRouted() throws Exception {
+        // Replace tz-route with an overnight window
+        http.send(HttpRequest.newBuilder()
+                .uri(URI.create(baseUrl + "/routes"))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString("""
+                        {"id":"tz-route","conditions":{},"target":{"type":"slack","channel":"#ops"},"priority":10,
+                         "active_hours":{"timezone":"America/New_York","start":"22:00","end":"06:00"}}
+                        """))
+                .build(), HttpResponse.BodyHandlers.ofString());
+
+        // 2026-01-15T03:30:00Z = 22:30 NY (EST) — inside 22:00–06:00
+        JsonNode result = post("overnight-routed", "2026-01-15T03:30:00Z");
+        assertFalse(result.get("routed_to").isNull(), "22:30 NY should be within overnight window");
+    }
+
+    @Test
+    void activeHours_overnight_alertOutsideWindow_isUnrouted() throws Exception {
+        // Replace tz-route with an overnight window
+        http.send(HttpRequest.newBuilder()
+                .uri(URI.create(baseUrl + "/routes"))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString("""
+                        {"id":"tz-route","conditions":{},"target":{"type":"slack","channel":"#ops"},"priority":10,
+                         "active_hours":{"timezone":"America/New_York","start":"22:00","end":"06:00"}}
+                        """))
+                .build(), HttpResponse.BodyHandlers.ofString());
+
+        // 2026-01-15T16:00:00Z = 11:00 NY (EST) — outside 22:00–06:00
+        JsonNode result = post("overnight-unrouted", "2026-01-15T16:00:00Z");
+        assertTrue(result.get("routed_to").isNull(), "11:00 NY should be outside overnight window");
+    }
+
+    // -------------------------------------------------------------------------
 
     private JsonNode post(String id, String timestamp) throws Exception {
         var response = http.send(

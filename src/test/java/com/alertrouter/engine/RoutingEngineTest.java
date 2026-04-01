@@ -277,6 +277,22 @@ class RoutingEngineTest {
             assertEquals(2, result.evaluationDetails().routesMatched());   // r1 and r3
             assertEquals(1, result.evaluationDetails().routesNotMatched()); // r2
         }
+
+        @Test
+        void threeMatchingRoutes_allInMatchedRoutes_highestPriorityWins() {
+            var state = stateWith(
+                    route("r-low",  5,  conditions(null, null, null, null)),
+                    route("r-mid",  10, conditions(null, null, null, null)),
+                    route("r-high", 20, conditions(null, null, null, null)));
+
+            RoutingResult result = engine.evaluate(alert("a1", "info", "svc", "g", null), state);
+
+            assertEquals("r-high", result.routedTo().routeId());
+            assertEquals(List.of("r-high", "r-mid", "r-low"), result.matchedRoutes());
+            assertEquals(3, result.evaluationDetails().totalRoutesEvaluated());
+            assertEquals(3, result.evaluationDetails().routesMatched());
+            assertEquals(0, result.evaluationDetails().routesNotMatched());
+        }
     }
 
     // -------------------------------------------------------------------------

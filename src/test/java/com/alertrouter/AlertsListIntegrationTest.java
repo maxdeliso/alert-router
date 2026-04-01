@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.javalin.Javalin;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 
@@ -24,20 +25,43 @@ class AlertsListIntegrationTest {
     private String baseUrl;
 
     @BeforeAll
-    void startServer() throws Exception {
+    void startServer() {
         app = Main.createApp().start(0);
         baseUrl = "http://localhost:" + app.port();
         http = HttpClient.newHttpClient();
         mapper = new ObjectMapper();
-
-        postAlert("alert-a", "critical", "payment-api");
-        postAlert("alert-b", "warning",  "payment-api");
-        postAlert("alert-c", "info",     "auth-service");
     }
 
     @AfterAll
     void stopServer() {
         app.stop();
+    }
+
+    /**
+     * Each test starts with a clean state:
+     *   - one route matching severity=critical (priority 10)
+     *   - alert-a: critical, payment-api  → routed
+     *   - alert-b: warning,  payment-api  → unrouted
+     *   - alert-c: info,     auth-service → unrouted
+     */
+    @BeforeEach
+    void resetAndPopulate() throws Exception {
+        http.send(HttpRequest.newBuilder()
+                .uri(URI.create(baseUrl + "/reset"))
+                .POST(HttpRequest.BodyPublishers.noBody())
+                .build(), HttpResponse.BodyHandlers.ofString());
+
+        http.send(HttpRequest.newBuilder()
+                .uri(URI.create(baseUrl + "/routes"))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString("""
+                        {"id":"r-list","conditions":{"severity":["critical"]},"target":{"type":"slack","channel":"#ops"},"priority":10}
+                        """))
+                .build(), HttpResponse.BodyHandlers.ofString());
+
+        postAlert("alert-a", "critical", "payment-api");
+        postAlert("alert-b", "warning",  "payment-api");
+        postAlert("alert-c", "info",     "auth-service");
     }
 
     @Test
@@ -61,15 +85,18 @@ class AlertsListIntegrationTest {
     }
 
     @Test
-    void filterByRouted_false_returnsAllSinceNoneAreRouted() throws Exception {
+    void filterByRouted_false_returnsUnroutedAlerts() throws Exception {
+        // alert-b (warning) and alert-c (info) are unrouted — no route matches them
         JsonNode body = listAlerts("?routed=false");
-        assertEquals(3, body.get("total").asInt());
+        assertEquals(2, body.get("total").asInt());
     }
 
     @Test
-    void filterByRouted_true_returnsEmpty() throws Exception {
+    void filterByRouted_true_returnsRoutedAlerts() throws Exception {
+        // alert-a (critical) is routed to r-list
         JsonNode body = listAlerts("?routed=true");
-        assertEquals(0, body.get("total").asInt());
+        assertEquals(1, body.get("total").asInt());
+        assertEquals("alert-a", body.get("alerts").get(0).get("alert_id").asText());
     }
 
     @Test
@@ -80,6 +107,7 @@ class AlertsListIntegrationTest {
 
     @Test
     void filterBySuppressed_true_returnsEmpty() throws Exception {
+        // No suppressed alerts in the current data set
         JsonNode body = listAlerts("?suppressed=true");
         assertEquals(0, body.get("total").asInt());
     }

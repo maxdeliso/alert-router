@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.javalin.Javalin;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 
@@ -44,6 +45,14 @@ class TestEndpointIntegrationTest {
     @AfterAll
     void stopServer() {
         app.stop();
+    }
+
+    @BeforeEach
+    void reset() throws Exception {
+        http.send(HttpRequest.newBuilder()
+                .uri(URI.create(baseUrl + "/reset"))
+                .POST(HttpRequest.BodyPublishers.noBody())
+                .build(), HttpResponse.BodyHandlers.ofString());
     }
 
     @Test
@@ -120,6 +129,38 @@ class TestEndpointIntegrationTest {
                 """);
 
         assertEquals(400, response.statusCode());
+    }
+
+    @Test
+    void dryRun_doesNotAdvanceSuppressionWindow() throws Exception {
+        // Route with a 3600s suppression window
+        http.send(HttpRequest.newBuilder()
+                .uri(URI.create(baseUrl + "/routes"))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString("""
+                        {"id":"r-window","conditions":{},"target":{"type":"slack","channel":"#ops"},"priority":10,"suppression_window_seconds":3600}
+                        """))
+                .build(), HttpResponse.BodyHandlers.ofString());
+
+        // Dry-run evaluates as routed (no window set yet)
+        JsonNode dryResult = mapper.readTree(postTest("""
+                {"id":"dry-svc","severity":"critical","service":"svc-window","group":"backend","timestamp":"2026-04-01T12:00:00Z"}
+                """).body());
+        assertFalse(dryResult.get("routed_to").isNull(), "dry-run should evaluate as routed");
+        assertFalse(dryResult.get("suppressed").asBoolean());
+
+        // Real POST for the same service — dry-run must not have advanced the window
+        var realResponse = http.send(HttpRequest.newBuilder()
+                .uri(URI.create(baseUrl + "/alerts"))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString("""
+                        {"id":"real-svc","severity":"critical","service":"svc-window","group":"backend","timestamp":"2026-04-01T12:00:00Z"}
+                        """))
+                .build(), HttpResponse.BodyHandlers.ofString());
+        JsonNode realResult = mapper.readTree(realResponse.body());
+        assertFalse(realResult.get("suppressed").asBoolean(),
+                "real alert should be routed — dry-run must not have advanced the suppression window");
+        assertFalse(realResult.get("routed_to").isNull());
     }
 
     private HttpResponse<String> postTest(String json) throws Exception {

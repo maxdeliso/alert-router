@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.javalin.Javalin;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 
@@ -46,6 +47,14 @@ class AlertsIntegrationTest {
     @AfterAll
     void stopServer() {
         app.stop();
+    }
+
+    @BeforeEach
+    void reset() throws Exception {
+        http.send(HttpRequest.newBuilder()
+                .uri(URI.create(baseUrl + "/reset"))
+                .POST(HttpRequest.BodyPublishers.noBody())
+                .build(), HttpResponse.BodyHandlers.ofString());
     }
 
     @Test
@@ -169,6 +178,53 @@ class AlertsIntegrationTest {
 
         assertEquals(404, response.statusCode());
         assertEquals("alert not found", mapper.readTree(response.body()).get("error").asText());
+    }
+
+    @Test
+    void submitAlert_withMatchingRoute_isRouted() throws Exception {
+        http.send(HttpRequest.newBuilder()
+                .uri(URI.create(baseUrl + "/routes"))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString("""
+                        {"id":"r-test","conditions":{"severity":["critical"]},"target":{"type":"slack","channel":"#ops"},"priority":10}
+                        """))
+                .build(), HttpResponse.BodyHandlers.ofString());
+
+        var response = postAlert(VALID_ALERT);
+
+        assertEquals(200, response.statusCode());
+        JsonNode body = mapper.readTree(response.body());
+        assertFalse(body.get("routed_to").isNull(), "critical alert should be routed to matching route");
+        assertEquals("r-test", body.get("routed_to").get("route_id").asText());
+        assertFalse(body.get("suppressed").asBoolean());
+    }
+
+    @Test
+    void resubmit_sameId_updatesStoredRecord() throws Exception {
+        // First submission with no route → unrouted result stored
+        postAlert("""
+                {"id":"dup-test","severity":"critical","service":"payment-api","group":"backend","timestamp":"2026-03-25T14:00:00Z"}
+                """);
+        JsonNode first = mapper.readTree(getAlert("dup-test").body());
+        assertTrue(first.get("routed_to").isNull(), "no route yet, should be unrouted");
+
+        // Add a route, then resubmit the same ID
+        http.send(HttpRequest.newBuilder()
+                .uri(URI.create(baseUrl + "/routes"))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString("""
+                        {"id":"r-dup","conditions":{"severity":["critical"]},"target":{"type":"slack","channel":"#ops"},"priority":10}
+                        """))
+                .build(), HttpResponse.BodyHandlers.ofString());
+
+        postAlert("""
+                {"id":"dup-test","severity":"critical","service":"payment-api","group":"backend","timestamp":"2026-03-25T15:00:00Z"}
+                """);
+
+        // Stored record should reflect the second submission
+        JsonNode second = mapper.readTree(getAlert("dup-test").body());
+        assertFalse(second.get("routed_to").isNull(), "second submission should be routed");
+        assertEquals("r-dup", second.get("routed_to").get("route_id").asText());
     }
 
     private HttpResponse<String> getAlert(String id) throws Exception {

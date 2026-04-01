@@ -1,5 +1,6 @@
 package com.alertrouter.handler;
 
+import com.alertrouter.engine.StateStore;
 import com.alertrouter.model.RoutingConfig;
 import com.alertrouter.model.Target;
 import io.javalin.http.Context;
@@ -10,30 +11,19 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.List;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentMap;
 
 public class RoutesHandler {
 
     private static final DateTimeFormatter HH_MM = DateTimeFormatter.ofPattern("HH:mm");
 
-    private final ConcurrentMap<String, RoutingConfig> store = new ConcurrentHashMap<>();
+    private final StateStore stateStore;
 
-    public void clear() {
-        store.clear();
+    public RoutesHandler(StateStore stateStore) {
+        this.stateStore = stateStore;
     }
 
     public void list(Context ctx) {
-        ctx.json(new ListResponse(List.copyOf(store.values())));
-    }
-
-    public void delete(Context ctx) {
-        String id = ctx.pathParam("id");
-        if (store.remove(id) == null) {
-            ctx.status(404).json(error("route not found"));
-            return;
-        }
-        ctx.json(new DeleteResponse(id, true));
+        ctx.json(new ListResponse(List.copyOf(stateStore.get().routes().values())));
     }
 
     public void upsert(Context ctx) {
@@ -57,18 +47,25 @@ public class RoutesHandler {
             if (hoursError != null) { ctx.status(400).json(error(hoursError)); return; }
         }
 
-        boolean created = store.putIfAbsent(config.id(), config) == null;
-        if (!created) store.put(config.id(), config);
-
+        boolean created = stateStore.upsertRoute(config);
         ctx.status(created ? 201 : 200).json(new UpsertResponse(config.id(), created));
+    }
+
+    public void delete(Context ctx) {
+        String id = ctx.pathParam("id");
+        if (!stateStore.removeRoute(id)) {
+            ctx.status(404).json(error("route not found"));
+            return;
+        }
+        ctx.json(new DeleteResponse(id, true));
     }
 
     private static String validateTarget(Target target) {
         return switch (target) {
-            case Target.Slack s     -> s.channel()    == null ? "target.channel is required for slack targets"          : null;
-            case Target.Email e     -> e.address()    == null ? "target.address is required for email targets"          : null;
-            case Target.PagerDuty p -> p.serviceKey() == null ? "target.service_key is required for pagerduty targets"  : null;
-            case Target.Webhook w   -> w.url()        == null ? "target.url is required for webhook targets"            : null;
+            case Target.Slack s     -> s.channel()    == null ? "target.channel is required for slack targets"         : null;
+            case Target.Email e     -> e.address()    == null ? "target.address is required for email targets"         : null;
+            case Target.PagerDuty p -> p.serviceKey() == null ? "target.service_key is required for pagerduty targets" : null;
+            case Target.Webhook w   -> w.url()        == null ? "target.url is required for webhook targets"           : null;
         };
     }
 
@@ -92,9 +89,9 @@ public class RoutesHandler {
 
     private record DeleteResponse(String id, boolean deleted) {}
 
-    private static record UpsertResponse(String id, boolean created) {}
+    private record UpsertResponse(String id, boolean created) {}
 
-    private static record ErrorResponse(String error) {}
+    private record ErrorResponse(String error) {}
 
     private static ErrorResponse error(String message) {
         return new ErrorResponse(message);

@@ -1,17 +1,17 @@
 package com.alertrouter.handler;
 
-import com.alertrouter.stats.StatsStore;
+import com.alertrouter.engine.StateStore;
 import io.javalin.http.Context;
 
 public class StatsHandler {
 
-    private final StatsStore statsStore;
+    private final StateStore stateStore;
 
-    public StatsHandler(StatsStore statsStore) {
-        this.statsStore = statsStore;
+    public StatsHandler(StateStore stateStore) {
+        this.stateStore = stateStore;
     }
 
     public void get(Context ctx) {
-        ctx.json(statsStore.snapshot());
+        ctx.json(stateStore.get().stats());
     }
 }

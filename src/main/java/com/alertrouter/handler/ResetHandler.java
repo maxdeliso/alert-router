@@ -1,24 +1,18 @@
 package com.alertrouter.handler;
 
-import com.alertrouter.stats.StatsStore;
+import com.alertrouter.engine.StateStore;
 import io.javalin.http.Context;
 
 public class ResetHandler {
 
-    private final RoutesHandler routesHandler;
-    private final AlertsHandler alertsHandler;
-    private final StatsStore statsStore;
+    private final StateStore stateStore;
 
-    public ResetHandler(RoutesHandler routesHandler, AlertsHandler alertsHandler, StatsStore statsStore) {
-        this.routesHandler = routesHandler;
-        this.alertsHandler = alertsHandler;
-        this.statsStore = statsStore;
+    public ResetHandler(StateStore stateStore) {
+        this.stateStore = stateStore;
     }
 
     public void reset(Context ctx) {
-        routesHandler.clear();
-        alertsHandler.clear();
-        statsStore.clear();
+        stateStore.reset();
         ctx.json("{\"status\":\"ok\"}");
     }
 }
